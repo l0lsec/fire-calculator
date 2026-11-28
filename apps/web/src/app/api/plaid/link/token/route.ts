@@ -1,3 +1,4 @@
+import { PlaidApiError } from "@fire/plaid";
 import { z } from "zod";
 import { requireApiContext } from "@/lib/auth/context";
 import { allow, tooMany } from "@/lib/security/rate-limit";
@@ -24,6 +25,12 @@ export async function POST(request: Request) {
   } catch (e) {
     if (e instanceof PlaidNotConfiguredError)
       return Response.json({ error: "Bank connections are not configured yet." }, { status: 503 });
+    // Only Plaid's error code goes to the browser, which turns it into plain words.
+    if (e instanceof PlaidApiError)
+      return Response.json(
+        { error: "Could not start the bank connection.", code: e.errorCode },
+        { status: 502 },
+      );
     return Response.json({ error: "Could not start the bank connection." }, { status: 502 });
   }
 }

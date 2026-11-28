@@ -77,10 +77,14 @@ export function PlaidLinkButton({
           ...(accountSelection ? { accountSelection: true } : {}),
         }),
       });
-      const json = (await res.json()) as { link_token?: string; error?: string };
+      const json = (await res.json()) as { link_token?: string; error?: string; code?: string };
       if (!res.ok || !json.link_token)
         throw new Shown(
-          res.status === 503 && json.error ? json.error : "Could not start the bank connection. Try again.",
+          json.code
+            ? explainError({ code: json.code }, "plaid")
+            : res.status === 503 && json.error
+              ? json.error
+              : "Could not start the bank connection. Try again.",
         );
       const Plaid = await loadPlaid();
       const handler = Plaid.create({

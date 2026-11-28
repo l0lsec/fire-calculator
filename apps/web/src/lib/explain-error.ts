@@ -57,6 +57,13 @@ const PLAID: Record<string, string> = {
   INVALID_ACCESS_TOKEN: "This connection no longer works. Connect the bank again.",
   USER_EXIT: "You closed the bank window before finishing. Nothing was connected.",
   NOT_CONFIGURED: "Bank connections are not set up in this app. Enter balances on Accounts instead.",
+  // Setup problems in the app owner's Plaid account: retrying cannot fix them.
+  INVALID_LINK_CUSTOMIZATION:
+    "Plaid needs one more setting before it can connect a bank. In the Plaid dashboard, open Link, then Data Transparency, choose at least one use case and save. Then try again.",
+  INVALID_API_KEYS:
+    "Plaid did not accept this app's keys. Check PLAID_CLIENT_ID, PLAID_SECRET and PLAID_ENV, restart the app, then try again.",
+  INVALID_PRODUCT:
+    "Your Plaid account is not approved for a product this app asks for. Turn it on in the Plaid dashboard, then try again.",
 };
 
 // Messages the iPhone sync import records (server/financekit). Matched by substring.

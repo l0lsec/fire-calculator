@@ -23,6 +23,13 @@ describe("explainError", () => {
     }
   });
 
+  it("says what to change when the Plaid account itself is not set up, instead of 'try again'", () => {
+    const text = explainError({ code: "INVALID_LINK_CUSTOMIZATION" }, "plaid");
+    expect(text).toMatch(/Data Transparency/);
+    expect(text).not.toMatch(/in a few minutes/);
+    expect(explainError({ code: "INVALID_API_KEYS" }, "plaid")).toMatch(/PLAID_SECRET/);
+  });
+
   it("maps the iPhone sync messages the importer records", () => {
     for (const m of [
       "sync file belongs to an older pairing",
