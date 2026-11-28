@@ -712,7 +712,7 @@ export function nextDue(bill: Pick<ScheduledBill, "cadence" | "nextDate">, asOf:
 }
 
 /** "Zelle payment to HAYLEY B for \"Nov\"; Conf# X" becomes "Zelle payment to HAYLEY B". */
-function cleanName(name: string): string {
+export function cleanName(name: string): string {
   return name
     .replace(/\s+for ".*$/i, "")
     .replace(/;?\s*Conf(?:irmation)?#.*$/i, "")

@@ -276,7 +276,7 @@ export function buildLadder(input: EngineInput, acc: Projection): LadderItem[] {
   const reserve0 = real(row0, row0.reserve);
   items.push({
     id: "emergency",
-    label: `Emergency fund (${input.assumptions.emergencyMonths} months of essentials)`,
+    label: `Emergency fund (${input.assumptions.emergencyMonths} months of essentials and debt payments)`,
     target: reserve0,
     current: row0.buckets.cash,
     progress: reserve0 > 0 ? Math.min(1, row0.buckets.cash / reserve0) : 1,

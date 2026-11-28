@@ -233,7 +233,7 @@ export function AssumptionsForm({ v }: { v: AssumptionValues }) {
             />
             <FormInput
               name="emergencyMonths"
-              label="Emergency fund (months of essentials)"
+              label="Emergency fund (months of essentials and debt payments)"
               defaultValue={v.emergencyMonths}
               inputMode="decimal"
             />

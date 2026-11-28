@@ -54,6 +54,24 @@ export function minimumDue(debt: Debt, balanceBefore: number, interest: number):
   return Math.min(due, owed);
 }
 
+/**
+ * What the debts require in a month: each open debt's minimum on these balances
+ * (the emergency reserve covers them, since a lost paycheck does not stop them).
+ */
+export function requiredMinimums(
+  debts: readonly Debt[],
+  balances: Record<string, number>,
+  month: MonthIndex,
+): number {
+  let total = 0;
+  for (const d of debts) {
+    const bal = balances[d.id] ?? 0;
+    if (bal <= PAID_EPSILON) continue;
+    total += minimumDue(d, bal, (bal * effectiveApr(d, month)) / 12);
+  }
+  return total;
+}
+
 interface Live {
   debt: Debt;
   balance: number;

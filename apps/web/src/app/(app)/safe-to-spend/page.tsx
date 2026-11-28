@@ -14,6 +14,7 @@ import {
   movePlans,
   safeBreakdown,
 } from "@/server/insights/breakdowns";
+import { hideRecurringAction } from "../bills/actions";
 import {
   addBillAction,
   removeBillAction,
@@ -284,6 +285,15 @@ export default async function SafeToSpendPage() {
                     >
                       {usdCents(i.balanceAfterCents)}
                     </span>
+                    {i.scheduledId || i.moveId ? null : (
+                      <ButtonForm
+                        action={hideRecurringAction}
+                        label="Not recurring"
+                        undo={hideRecurringAction}
+                        hidden={{ key: i.seriesKey.replace(/^(in|out):/, ""), hide: "true" }}
+                        testId="upcoming-not-recurring"
+                      />
+                    )}
                   </span>
                 </div>
                 <ChargeList
@@ -306,7 +316,9 @@ export default async function SafeToSpendPage() {
         )}
         <p className="mt-2 text-xs text-ink-3">
           Right-hand figure: your spending accounts together after each item. Bills and pay are the ones that
-          repeat in your history, plus bills you add below; one-off charges cannot be predicted.
+          repeat in your history, plus bills you add below; one-off charges cannot be predicted. If a payment
+          was a one-off, choose Not recurring and it stops counting here; the Bills tab under Spending lists
+          it if you want it back.
         </p>
       </Card>
 

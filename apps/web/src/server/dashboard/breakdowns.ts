@@ -4,6 +4,7 @@
 
 import { activeAdjustments, escrowMonthly, flowsAt, guaranteedIncomeAt } from "@fire/engine/cashflow";
 import { type EngineInput, realRate } from "@fire/engine/core";
+import { effectiveApr, minimumDue } from "@fire/engine/debt";
 import { debtTermParts, type PlanResult, targetsAt } from "@fire/engine/levels";
 import { fiPortfolio, type MonthRow, netWorth, real } from "@fire/engine/projection";
 import {
@@ -331,8 +332,8 @@ function investedBreakdown(p: Parts): Breakdown {
                   "Emergency reserve kept in cash",
                   held,
                   cash < row0.reserve
-                    ? `${months} months of essentials (${usd(row0.reserve)}); your cash is below that, so none of it counts yet`
-                    : `${months} months of essential spending, set on Plan`,
+                    ? `${months} months of essentials and debt minimums (${usd(row0.reserve)}); your cash is below that, so none of it counts yet`
+                    : `${months} months of essentials and minimum debt payments, set on Plan`,
                   "inv-reserve",
                 ),
               ]
@@ -655,14 +656,36 @@ function ladderBreakdown(p: Parts, id: string, label: string, target: number, cu
   const threshold = input.debtPlan.hybridThreshold;
   switch (id) {
     case "emergency": {
-      const monthly = flowsAt(input, 0, false).essentialExpenses;
+      const flows = flowsAt(input, 0, false);
+      const minimums = input.debts
+        .filter((d) => d.balance > 0.005)
+        .map((d) => ({
+          d,
+          due: minimumDue(d, d.balance, (d.balance * effectiveApr(d, input.startMonth)) / 12),
+        }))
+        .filter((m) => m.due > 0.005);
       return {
         ...base,
-        intro: "Cash set aside for emergencies. It is filled first, before you invest.",
+        intro:
+          "Cash set aside for emergencies: what you must pay each month if income stops (essential spending, escrow and every debt's minimum payment), times the months you keep. It is filled first, before you invest.",
         steps: [
           {
             lines: [
-              add("Essential spending per month", monthly),
+              add(
+                "Essential spending per month",
+                flows.essentialExpenses - flows.escrow,
+                "groceries, utilities, insurance and the other categories marked essential on Spending",
+              ),
+              ...(flows.escrow > 0.005
+                ? [add("Mortgage escrow per month", flows.escrow, "property tax and insurance")]
+                : []),
+              ...minimums.map((m) =>
+                add(
+                  `${m.d.name} minimum payment`,
+                  m.due,
+                  m.d.kind === "mortgage" ? "principal and interest" : "the least you must pay each month",
+                ),
+              ),
               {
                 op: "×",
                 label: "Months to keep",

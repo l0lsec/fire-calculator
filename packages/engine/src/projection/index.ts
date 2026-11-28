@@ -23,7 +23,14 @@ import {
   monthAtAge,
   monthlyRate,
 } from "../core";
-import { type DebtResult, paymentAt, simulateDebts, totalBalanceAt } from "../debt";
+import {
+  balancesAt,
+  type DebtResult,
+  paymentAt,
+  requiredMinimums,
+  simulateDebts,
+  totalBalanceAt,
+} from "../debt";
 
 export type Buckets = Record<InvestableBucket, number>;
 
@@ -172,7 +179,12 @@ export function project(input: EngineInput, opts: ProjectionOptions = {}): Proje
 
   const { buckets, excluded } = startingBuckets(input);
   const flows0 = flowsAt(input, 0, false);
-  const reserveFor = (essentialMonthly: number) => a.emergencyMonths * essentialMonthly;
+  // The reserve covers essentials (escrow included) and every debt's minimum payment: a mortgage
+  // or card payment keeps coming when income stops.
+  const reserveFor = (essentialMonthly: number, minimums: number) =>
+    a.emergencyMonths * (essentialMonthly + minimums);
+  const minimumsAt = (result: DebtResult, j: number, k: number) =>
+    requiredMinimums(input.debts, balancesAt(result, j), input.startMonth + k);
 
   const rows: MonthRow[] = [
     {
@@ -184,7 +196,7 @@ export function project(input: EngineInput, opts: ProjectionOptions = {}): Proje
       excluded,
       debtBalance: totalBalanceAt(debt, 0),
       mortgageBalance: totalBalanceAt(debt, 0, (id) => isMortgage.has(id)),
-      reserve: reserveFor(flows0.essentialExpenses),
+      reserve: reserveFor(flows0.essentialExpenses, minimumsAt(debt, 0, 0)),
       income: 0,
       contributions: 0,
       livingExpenses: 0,
@@ -238,7 +250,10 @@ export function project(input: EngineInput, opts: ProjectionOptions = {}): Proje
     }
 
     const f = flowsAt(input, k, retired, opts.path ? deflator : undefined);
-    const reserve = reserveFor(f.essentialExpenses);
+    const reserve = reserveFor(
+      f.essentialExpenses,
+      retired && keptDebt ? minimumsAt(keptDebt, k - keptFrom - 1, k) : minimumsAt(debt, k - 1, k),
+    );
     let debtPayment: number;
     let debtBalance: number;
     let mortgageBalance: number;

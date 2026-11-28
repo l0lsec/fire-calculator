@@ -25,9 +25,11 @@ import {
   buildAlerts,
   type Cadence,
   categoryName,
+  cleanName,
   detectRecurring,
   forecastCash,
   isOverdraftFee,
+  merchantKey,
   monthlyAverages,
   nextDue,
   type RecurringSeries,
@@ -82,6 +84,21 @@ export async function loadInsights(ctx: Ctx, asOf: string = todayISO()) {
   const hidden = all.filter((s) => dismissed.has(HIDE_PREFIX + s.key));
   const visible = all.filter((s) => !dismissed.has(HIDE_PREFIX + s.key));
   const active = visible.filter((s) => s.active);
+  // "Not recurring" can also come from Safe to spend, for a repeating transfer (a Zelle, say) that
+  // Bills never lists. The forecast drops every merchant marked either way.
+  const hiddenKeys = [...dismissed]
+    .filter((k) => k.startsWith(HIDE_PREFIX))
+    .map((k) => k.slice(HIDE_PREFIX.length));
+  const hiddenMerchants = new Set(hiddenKeys.map((k) => k.split("|")[0] as string));
+  const seriesKeys = new Set(all.map((s) => s.key));
+  const newestFirst = [...current.classified].sort((a, b) => b.tx.date.localeCompare(a.tx.date));
+  const hiddenFlows = hiddenKeys
+    .filter((k) => !seriesKeys.has(k))
+    .map((key) => {
+      const merchant = key.split("|")[0] as string;
+      const last = newestFirst.find((c) => merchantKey(c.tx.name, c.tx.merchant) === merchant);
+      return { key, name: last ? cleanName(last.tx.merchant ?? last.tx.name) : merchant };
+    });
 
   const averages = monthlyAverages(history);
   const budgets = budgetReport({
@@ -106,7 +123,7 @@ export async function loadInsights(ctx: Ctx, asOf: string = todayISO()) {
     classified: current.classified,
     pending: current.pending,
     cushionCents: settings.lowBalanceCents,
-    hiddenMerchants: new Set(hidden.map((h) => h.key.split("|")[0] as string)),
+    hiddenMerchants,
     scheduled,
     moves: moveRows.map((m) => ({
       id: m.id,
@@ -188,6 +205,8 @@ export async function loadInsights(ctx: Ctx, asOf: string = todayISO()) {
       bills,
       inactive: visible.filter((s) => !s.active),
       hidden,
+      /** Repeating transfers marked "not recurring" on Safe to spend (not bills or subscriptions). */
+      hiddenFlows,
       upcoming: active
         .filter((s) => s.nextDate >= asOf && new Date(`${s.nextDate}T00:00:00Z`).getTime() <= lead)
         .sort((a, b) => a.nextDate.localeCompare(b.nextDate)),

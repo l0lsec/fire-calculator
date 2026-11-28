@@ -197,11 +197,31 @@ export default async function BillsPage() {
           <List items={r.inactive} empty="" chargesOf={chargesOf} />
         </Card>
       ) : null}
-      {r.hidden.length > 0 ? (
+      {r.hidden.length + r.hiddenFlows.length > 0 ? (
         <Card title="Marked not recurring">
           <ul className="divide-y divide-line">
             {r.hidden.map((s) => (
               <Row key={s.key} s={s} chargesOf={chargesOf} hidden />
+            ))}
+            {r.hiddenFlows.map((f) => (
+              <li
+                key={f.key}
+                className="flex flex-wrap items-center justify-between gap-2 py-2"
+                data-testid="hidden-flow-row"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium">{f.name}</p>
+                  <p className="text-xs text-ink-3">
+                    A transfer marked not recurring on Safe to spend; it is not predicted there.
+                  </p>
+                </div>
+                <ButtonForm
+                  action={hideRecurringAction}
+                  label="Show"
+                  undo={hideRecurringAction}
+                  hidden={{ key: f.key, hide: "false" }}
+                />
+              </li>
             ))}
           </ul>
         </Card>

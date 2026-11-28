@@ -217,6 +217,49 @@ describe("retirement and debt policy", () => {
     expect(p.rows[10]!.buckets.cash).toBeCloseTo(20000, 6);
     expect(p.rows[12]!.buckets.taxable).toBeGreaterThan(0);
   });
+
+  it("the emergency reserve covers mortgage P&I, escrow and card minimums, and drops a paid-off debt", () => {
+    const ex = workedExample().inputs;
+    const input = parseEngineInput(
+      exampleInput({
+        assumptions: { ...exampleInput().assumptions, emergencyMonths: 6 },
+        debts: [
+          {
+            id: "mtg",
+            name: "Mortgage",
+            kind: "mortgage",
+            balance: 200_000,
+            apr: 0.06,
+            minPayment: { type: "fixed", amount: 1500 },
+            escrowMonthly: 400,
+          },
+          // 1% of the balance plus interest: 20 + 24 = 44 a month.
+          {
+            id: "card",
+            name: "Card",
+            kind: "credit_card",
+            balance: 2000,
+            apr: 0.144,
+            minPayment: { type: "card", pct: 0.01, floor: 35 },
+          },
+          // Paid off in its first month, so later months leave it out.
+          {
+            id: "small",
+            name: "Small loan",
+            kind: "other",
+            balance: 100,
+            apr: 0,
+            minPayment: { type: "fixed", amount: 100 },
+          },
+        ],
+      }),
+    );
+    const p = project(input, { neverRetire: true, horizonMonths: 3 });
+    const essential = ex.essentialExpenses / 12 + 400;
+    expect(p.rows[0]!.reserve).toBeCloseTo(6 * (essential + 1500 + 44 + 100), 6);
+    expect(p.rows[2]!.reserve).toBeLessThan(6 * (essential + 1500 + 44));
+    expect(p.rows[2]!.reserve).toBeGreaterThan(6 * (essential + 1500 + 35));
+  });
 });
 
 describe("performance", () => {
