@@ -56,6 +56,40 @@ test("business accounts: spending stays in the total and is shown apart", async 
   await expect(page.getByTestId("spending-business")).toHaveCount(0);
 });
 
+test("business accounts: leaving the business out of the FI number, with Undo", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const user = await createVerifiedUser();
+  await signInContext(context, user, baseURL as string);
+  await page.goto("/dashboard");
+  await page.request.post("/api/plaid/link/exchange", {
+    data: { public_token: await fakePlaid.publicToken(), institution: null },
+  });
+  await page.goto("/spending");
+  await expect(page.getByTestId("exclude-business")).toHaveCount(0);
+  const first = page.getByTestId("spending-accounts").locator("li").first();
+  await first.getByRole("button", { name: "Mark as business" }).click();
+  const status = page.getByTestId("business-fi-status");
+  await expect(status).toContainText("counts business costs as spending for life");
+  // Its figures open the charges and deposits they come from.
+  await expect(page.getByTestId("business-costs")).toContainText("$");
+  await page.getByRole("button", { name: "Leave my business out of my FI number" }).click();
+  await expect(page.getByText("Your FI number now counts personal spending only.")).toBeVisible();
+  await expect(status).toContainText("counts personal spending only");
+  await page.reload();
+  await expect(status).toContainText("counts personal spending only");
+  await expect(page.getByRole("button", { name: "Count my business in my FI number" })).toBeVisible();
+  // Undo from the toast puts it back.
+  await page.getByRole("button", { name: "Count my business in my FI number" }).click();
+  await expect(status).toContainText("counts business costs as spending for life");
+  await page.getByRole("button", { name: "Leave my business out of my FI number" }).click();
+  await expect(status).toContainText("counts personal spending only");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(status).toContainText("counts business costs as spending for life");
+});
+
 test("setup takes take-home pay and savings from connected accounts", async ({ page, context, baseURL }) => {
   const user = await createVerifiedUser();
   await signInContext(context, user, baseURL as string);

@@ -7,6 +7,7 @@ import {
   decide,
   setAccountBusiness,
   setCategoryEssential,
+  setExcludeBusiness,
   useMeasuredSpending as setMeasuredSpending,
   undoCategoryEssential,
   undoDecision,
@@ -60,6 +61,14 @@ export async function undoCategoryEssentialAction(
 export async function accountBusinessAction(_: ActionResult | null, fd: FormData): Promise<ActionResult> {
   const ctx = await requireContext();
   const r = await setAccountBusiness(ctx, String(fd.get("id") ?? ""), fd.get("business") === "true");
+  if (r.ok) revalidatePath("/", "layout");
+  return r;
+}
+
+export async function excludeBusinessAction(_: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  const ctx = await requireContext();
+  const exclude = fd.get("exclude") === "true";
+  const r = (await withFiEffect(ctx, "", () => setExcludeBusiness(ctx, exclude))) as ActionResult;
   if (r.ok) revalidatePath("/", "layout");
   return r;
 }

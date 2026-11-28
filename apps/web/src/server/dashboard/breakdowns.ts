@@ -18,7 +18,7 @@ import type { Charge } from "@/lib/charges";
 import { age, dateText, monthName, pct, usd } from "@/lib/format";
 import { BUCKET_LABELS } from "../accounts/labels";
 import { chargeFinder, isLiving } from "../charges";
-import { type HouseholdPlan, MEASURED_INCOME_ID } from "../snapshot";
+import { BUSINESS_PROFIT_ID, businessSplit, type HouseholdPlan, MEASURED_INCOME_ID } from "../snapshot";
 import { categoryLabel } from "../spending";
 
 export type TileId = "fi-number" | "fi-date" | "invested" | "net-worth" | "savings-rate" | "spending";
@@ -69,7 +69,12 @@ interface Parts {
 function measuredCharges(plan: HouseholdPlan): Measured | null {
   const m = plan.data.measured;
   if (!m) return null;
-  const find = chargeFinder(m.classified, plan.data.accounts);
+  // With the business left out of FI, the measured figures are the personal accounts' charges only.
+  const business = new Set(plan.data.accounts.filter((a) => a.business).map((a) => a.id));
+  const classified = businessSplit(plan.data)
+    ? m.classified.filter((c) => !business.has(c.tx.accountId))
+    : m.classified;
+  const find = chargeFinder(classified, plan.data.accounts);
   return {
     living: find.where(isLiving, { counted: true }),
     essential: find.where((c) => isLiving(c) && c.essential, { counted: true }),
@@ -101,10 +106,12 @@ function withSpendingCharges(
   if (!m || p.plan.data.spendingSource !== "plaid" || overridden(p.plan)) return line;
   const charges = essential ? m.essential : m.living;
   if (!charges.length) return line;
+  const biz = businessSplit(p.plan.data);
+  const loss = !essential && biz && biz.net < 0 ? `, plus the business's ${usd(-biz.net)} yearly loss` : "";
   return {
     ...line,
     detail: projected
-      ? `${line.detail ?? ""}; projected from the charges below, with inflation`
+      ? `${line.detail ?? ""}; projected from the charges below${loss}, with inflation`
       : `${line.detail ?? ""}${annualized(m)}`,
     charges,
   };
@@ -177,10 +184,14 @@ export function firstYear(p: Parts): FirstYear {
       value: sumOver((k) => flowsAt({ ...input, income: [s], contributions: [] }, k, false).income),
       detail:
         s.id === MEASURED_INCOME_ID
-          ? "measured from your connected accounts"
-          : extra.has(s.id)
-            ? `added by the ${p.plan.scenario.name} scenario`
-            : "entered on Plan",
+          ? businessSplit(p.plan.data)
+            ? "measured from your personal accounts (business income is its own line)"
+            : "measured from your connected accounts"
+          : s.id === BUSINESS_PROFIT_ID
+            ? "business income minus business costs, measured; stops at retirement"
+            : extra.has(s.id)
+              ? `added by the ${p.plan.scenario.name} scenario`
+              : "entered on Plan",
     }))
     .filter((l) => Math.abs(l.value) > 0.005);
   const contributions = input.contributions
@@ -397,13 +408,20 @@ function netWorthBreakdown(p: Parts): Breakdown {
 function spendingBreakdown(p: Parts): Breakdown {
   const { input, plan } = p;
   const d = plan.data.derivedSpending;
+  const biz = overridden(plan) ? null : businessSplit(plan.data);
   const facts: { label: string; value: string }[] = [];
   if (plan.data.spendingSource === "plaid" && d) {
     facts.push({
       label: "Measured over",
       value: `${d.monthsOfData} months, ${dateText(d.windowStart)} to ${dateText(d.windowEnd)}`,
     });
-    if (d.businessCents !== 0) facts.push({ label: "Of which business", value: usd(d.businessCents / 100) });
+    if (biz) {
+      facts.push({
+        label: "Business left out of FI",
+        value: `${usd(biz.costs)} of costs and ${usd(biz.income)} of income a year`,
+      });
+    } else if (d.businessCents !== 0)
+      facts.push({ label: "Of which business", value: usd(d.businessCents / 100) });
   }
   facts.push({ label: "Of which essential", value: `${usd(input.spending.currentEssentialAnnual)} a year` });
   return {
@@ -414,7 +432,11 @@ function spendingBreakdown(p: Parts): Breakdown {
       slices: foldSlices(
         plan.data.spendingSource === "plaid" && d && !overridden(plan)
           ? [
-              ...d.byCategory.map((c) => ({ label: categoryLabel(c.category), value: c.totalCents / 100 })),
+              ...(biz ? d.personalByCategory : d.byCategory).map((c) => ({
+                label: categoryLabel(c.category),
+                value: c.totalCents / 100,
+              })),
+              ...(biz && biz.net < 0 ? [{ label: "Business loss while working", value: -biz.net }] : []),
               { label: "Mortgage escrow", value: escrowMonthly(input) * 12 },
             ]
           : [
@@ -428,11 +450,36 @@ function spendingBreakdown(p: Parts): Breakdown {
     steps: [
       {
         lines: [
-          withSpendingCharges(
-            add("Living spending", input.spending.currentAnnual, spendingDetail(plan), "sp-living"),
-            p,
-            false,
-          ),
+          ...(biz
+            ? [
+                withSpendingCharges(
+                  add(
+                    "Personal spending",
+                    biz.personal,
+                    "measured from your personal accounts; business accounts are left out",
+                    "sp-living",
+                  ),
+                  p,
+                  false,
+                ),
+                ...(biz.net < 0
+                  ? [
+                      add(
+                        "Business loss while working",
+                        -biz.net,
+                        `business costs ${usd(biz.costs)} minus business income ${usd(biz.income)}; stops at retirement`,
+                        "sp-business-loss",
+                      ),
+                    ]
+                  : []),
+              ]
+            : [
+                withSpendingCharges(
+                  add("Living spending", input.spending.currentAnnual, spendingDetail(plan), "sp-living"),
+                  p,
+                  false,
+                ),
+              ]),
           ...input.debts
             .filter((x) => x.escrowMonthly > 0)
             .map((x) => add(`Escrow on ${x.name}`, x.escrowMonthly * 12, "property tax and insurance")),

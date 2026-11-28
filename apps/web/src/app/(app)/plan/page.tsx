@@ -149,6 +149,19 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
                   {usdCents(data.measuredIncome.annualCents / 12)}/mo
                 </span>
                 . Income you add here is on top of it; adding your own take-home pay replaces it.
+                {data.spendingProfile?.excludeBusiness && data.measuredIncome.businessAnnualCents > 0 ? (
+                  <span className="block" data-testid="plan-income-business">
+                    Your business is left out of your FI number, so the plan counts{" "}
+                    {usdCents(
+                      (data.measuredIncome.annualCents - data.measuredIncome.businessAnnualCents) / 12,
+                    )}
+                    /mo of personal pay and the business's profit or loss on its own (
+                    <Link href="/spending#business" className="text-accent underline">
+                      Spending
+                    </Link>
+                    ).
+                  </span>
+                ) : null}
               </>
             ) : (
               <>

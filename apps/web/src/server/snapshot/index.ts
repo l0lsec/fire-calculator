@@ -70,6 +70,45 @@ export const measuredMonthlyCents = (m: MeasuredIncome) => Math.round(m.annualCe
 
 /** The engine income stream that stands for measured take-home pay. */
 export const MEASURED_INCOME_ID = "measured-take-home";
+/** The engine income stream for a business's measured profit, when the business is left out of FI. */
+export const BUSINESS_PROFIT_ID = "measured-business-profit";
+/** The retirement adjustment that ends a business's yearly loss at retirement. */
+export const BUSINESS_LOSS_ID = "business-loss-stops";
+
+/**
+ * The business part of measured spending and income, in dollars a year, when the
+ * household chose to leave its business out of the FI number (and the plan uses
+ * measured spending). Null otherwise. `net` is income minus costs: a profit is
+ * counted as pay while working, a loss as spending while working; both stop at
+ * retirement, so neither is in the FI number.
+ */
+export interface BusinessSplit {
+  costs: number;
+  essential: number;
+  income: number;
+  net: number;
+  /** Personal spending (measured living spending without the business). */
+  personal: number;
+  personalEssential: number;
+}
+
+export function businessSplit(
+  data: Pick<HouseholdData, "spendingProfile" | "derivedSpending" | "spendingSource">,
+): BusinessSplit | null {
+  const d = data.derivedSpending;
+  if (!data.spendingProfile?.excludeBusiness || data.spendingSource !== "plaid" || !d) return null;
+  if (d.businessCents === 0 && d.businessIncomeCents === 0) return null;
+  const costs = d.businessCents / 100;
+  const income = d.businessIncomeCents / 100;
+  return {
+    costs,
+    essential: d.businessEssentialCents / 100,
+    income,
+    net: income - costs,
+    personal: (d.livingCents - d.businessCents) / 100,
+    personalEssential: (d.livingEssentialCents - d.businessEssentialCents) / 100,
+  };
+}
 
 /**
  * Measured take-home pay is used whenever connected accounts show income,
@@ -196,7 +235,12 @@ export function spendingBasis(
   let annual: number;
   let essential: number;
   const source = data.spendingSource;
-  if (source === "plaid" && data.derivedSpending) {
+  const biz = businessSplit(data);
+  if (biz) {
+    // Personal spending, plus the business's loss while working (it stops at retirement).
+    annual = biz.personal + Math.max(0, -biz.net);
+    essential = biz.personalEssential;
+  } else if (source === "plaid" && data.derivedSpending) {
     annual = data.derivedSpending.livingCents / 100;
     essential = data.derivedSpending.livingEssentialCents / 100;
   } else {
@@ -259,6 +303,8 @@ export function buildEngineInput(
   }
 
   const { debts, issues: debtIssues } = toEngineDebts(data.debts);
+  const biz = businessSplit(data);
+  const measuredPay = data.incomeSource === "measured" && data.measuredIncome && data.people[0];
   issues.push(...debtIssues);
 
   if (issues.some((i) => i.code === "no-people" || i.code === "no-spending")) return { input: null, issues };
@@ -291,17 +337,34 @@ export function buildEngineInput(
         ...(s.startAge !== null ? { startAge: s.startAge } : {}),
         ...(s.endAge !== null ? { endAge: s.endAge } : {}),
       })),
-      ...(data.incomeSource === "measured" && data.measuredIncome && data.people[0]
+      ...(measuredPay && data.measuredIncome && data.people[0]
         ? [
             {
               id: MEASURED_INCOME_ID,
               name: "Take-home pay (measured)",
               kind: "takeHome" as const,
               personId: data.people[0].id,
-              monthly: measuredMonthlyCents(data.measuredIncome) / 100,
+              // Without the business's income when the business is left out (its profit is its own line).
+              monthly: biz
+                ? Math.max(0, data.measuredIncome.annualCents - data.measuredIncome.businessAnnualCents) /
+                  1200
+                : measuredMonthlyCents(data.measuredIncome) / 100,
               growth: "inflation" as const,
               phase: "working" as const,
             },
+            ...(biz && biz.net > 0
+              ? [
+                  {
+                    id: BUSINESS_PROFIT_ID,
+                    name: "Business profit (measured)",
+                    kind: "other" as const,
+                    personId: data.people[0].id,
+                    monthly: biz.net / 12,
+                    growth: "inflation" as const,
+                    phase: "working" as const,
+                  },
+                ]
+              : []),
           ]
         : []),
       ...scenario.extraIncome,
@@ -316,7 +379,20 @@ export function buildEngineInput(
     spending: {
       currentAnnual: spend.annual,
       currentEssentialAnnual: spend.essential,
-      retirementAdjustments: scenario.retirementAdjustments,
+      retirementAdjustments: [
+        ...scenario.retirementAdjustments,
+        // The business's loss is counted while working (in currentAnnual) and stops at retirement.
+        ...(biz && biz.net < 0
+          ? [
+              {
+                id: BUSINESS_LOSS_ID,
+                label: "Business loss stops at retirement",
+                annual: biz.net,
+                essential: false,
+              },
+            ]
+          : []),
+      ],
     },
     assumptions: scenario.assumptions,
     debtPlan: scenario.debtPlan,

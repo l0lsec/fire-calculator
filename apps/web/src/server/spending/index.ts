@@ -238,6 +238,26 @@ export async function undoCategoryEssential(ctx: Ctx, input: Record<string, stri
 }
 
 /** Use measured spending (not a manual estimate) as the plan's spending basis. */
+/**
+ * Leave the business out of the FI number (its costs and income stop at retirement;
+ * its yearly profit or loss still counts until then), or count it again.
+ */
+export async function setExcludeBusiness(
+  ctx: Ctx,
+  exclude: boolean,
+): Promise<ActionResult<{ message: string; undo: UndoFields }>> {
+  await setSpendingProfile(ctx.db, ctx.scope, { excludeBusiness: exclude });
+  return {
+    ok: true,
+    data: {
+      message: exclude
+        ? "Your FI number now counts personal spending only."
+        : "Your FI number counts your business again.",
+      undo: { exclude: String(!exclude) },
+    },
+  };
+}
+
 export async function useMeasuredSpending(ctx: Ctx, use: boolean): Promise<ActionResult> {
   await setSpendingProfile(ctx.db, ctx.scope, { source: use ? "plaid" : "manual" });
   return { ok: true };

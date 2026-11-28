@@ -17,6 +17,7 @@ import {
   accountBusinessAction,
   categoryEssentialAction,
   decideAction,
+  excludeBusinessAction,
   undoCategoryEssentialAction,
   undoDecisionAction,
   useMeasuredAction,
@@ -49,6 +50,11 @@ export default async function SpendingPage() {
   // What each bar is made of: tapping a month opens its charges (law 19).
   const monthDrill = spendingMonthBreakdowns(s, charges);
   const trendDrill = categoryMonthBreakdowns(trends, months, charges);
+  // The business's part of the measured figures, and whether the FI number leaves it out.
+  const hasBusiness = s.businessCents !== 0 || s.businessIncomeCents !== 0;
+  const excludeBusiness = profile?.excludeBusiness === true;
+  const businessIds = new Set(byAccount.filter((a) => a.business).map((a) => a.id));
+  const businessNet = s.businessIncomeCents - s.businessCents;
 
   if (!connected) {
     return (
@@ -272,6 +278,75 @@ export default async function SpendingPage() {
               </li>
             ))}
           </ul>
+        </Card>
+      ) : null}
+
+      {hasBusiness ? (
+        <Card id="business" title="Your business and your FI number">
+          <p className="text-sm text-ink-2" data-testid="business-fi-status">
+            {excludeBusiness && usingMeasured
+              ? `Your FI number counts personal spending only. While you work, the plan still counts the business's ${businessNet < 0 ? "loss" : "profit"} of ${usdCents(Math.abs(businessNet))} a year; it stops when you retire.`
+              : "Your FI number counts business costs as spending for life, as if the business kept running after you retire."}
+          </p>
+          <dl className="mt-3 flex flex-col gap-3 text-sm">
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between gap-2">
+                <dt>Business costs</dt>
+                <dd className="num" data-testid="business-costs">
+                  {usdCents(s.businessCents)}/yr
+                </dd>
+              </div>
+              <ChargeList
+                charges={charges.where((c) => isLiving(c) && businessIds.has(c.tx.accountId), {
+                  counted: true,
+                })}
+                testId="business-cost-charges"
+                explain={yearNote}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between gap-2">
+                <dt>Business income</dt>
+                <dd className="num" data-testid="business-income">
+                  {usdCents(s.businessIncomeCents)}/yr
+                </dd>
+              </div>
+              <ChargeList
+                charges={charges.where((c) => c.class === "income" && businessIds.has(c.tx.accountId))}
+                testId="business-income-deposits"
+                direction="in"
+                noun="deposit"
+                explain={yearNote}
+              />
+            </div>
+            <div className="flex justify-between gap-2 border-t border-line pt-2 font-medium">
+              <dt>{businessNet < 0 ? "Yearly loss" : "Yearly profit"}</dt>
+              <dd className="num" data-testid="business-net">
+                {usdCents(Math.abs(businessNet))}
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-3">
+            {usingMeasured ? (
+              <ButtonForm
+                action={excludeBusinessAction}
+                undo={excludeBusinessAction}
+                label={
+                  excludeBusiness
+                    ? "Count my business in my FI number"
+                    : "Leave my business out of my FI number"
+                }
+                variant={excludeBusiness ? "secondary" : "primary"}
+                hidden={{ exclude: excludeBusiness ? "false" : "true" }}
+                testId="exclude-business"
+              />
+            ) : (
+              <Notice>
+                This works with measured spending. Your plan uses your own estimate, so leave business costs
+                out of that figure on Plan.
+              </Notice>
+            )}
+          </div>
         </Card>
       ) : null}
 

@@ -23,7 +23,7 @@ import { z } from "zod";
 import { balanceHistory } from "@/lib/chart-data";
 import { balanceDayBreakdowns } from "../charts/breakdowns";
 import { readScenario } from "../scenarios";
-import { loadHousehold, measuredMonthlyCents, spendingBasis } from "../snapshot";
+import { businessSplit, loadHousehold, measuredMonthlyCents, spendingBasis } from "../snapshot";
 import { todayISO } from "../today";
 
 interface Ctx {
@@ -117,6 +117,7 @@ export async function exportHousehold(ctx: Ctx, asOf = todayISO()): Promise<Hous
   const spend = baseline
     ? spendingBasis(data, { ...readScenario(baseline), spendingOverrideCents: null })
     : { annual: 0, essential: 0, source: "manual" as const };
+  const biz = businessSplit(data);
   const accountName = new Map(data.accounts.map((a) => [a.id, a.name]));
   const txs = await listTransactions(ctx.db, ctx.scope, "1900-01-01", "2999-12-31");
   return {
@@ -165,12 +166,32 @@ export async function exportHousehold(ctx: Ctx, asOf = todayISO()): Promise<Hous
               personRef: data.people[0].id,
               name: "Take-home pay (measured)",
               kind: "takeHome",
-              monthlyCents: measuredMonthlyCents(data.measuredIncome),
+              // With the business left out of FI, personal pay only; its profit follows as its own line.
+              monthlyCents: biz
+                ? Math.round(
+                    Math.max(0, data.measuredIncome.annualCents - data.measuredIncome.businessAnnualCents) /
+                      12,
+                  )
+                : measuredMonthlyCents(data.measuredIncome),
               growth: "inflation",
               phase: "working",
               startAge: null,
               endAge: null,
             },
+            ...(biz && biz.net > 0
+              ? [
+                  {
+                    personRef: data.people[0].id,
+                    name: "Business profit (measured)",
+                    kind: "other",
+                    monthlyCents: Math.round((biz.net * 100) / 12),
+                    growth: "inflation",
+                    phase: "working",
+                    startAge: null,
+                    endAge: null,
+                  },
+                ]
+              : []),
           ]
         : []),
     ],

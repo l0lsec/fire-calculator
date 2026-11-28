@@ -1,0 +1,1 @@
+ALTER TABLE "fire"."spending_profiles" ADD COLUMN "exclude_business" boolean DEFAULT false NOT NULL;

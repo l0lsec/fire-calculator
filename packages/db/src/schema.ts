@@ -346,6 +346,12 @@ export const spendingProfiles = fire.table("spending_profiles", {
   source: text("source").notNull().default("manual"),
   manualAnnualCents: cents("manual_annual_cents").notNull().default(0),
   manualEssentialCents: cents("manual_essential_cents").notNull().default(0),
+  /**
+   * Leave business accounts out of the FI number: their spending and income stop
+   * at retirement, while the plan still counts the business's yearly profit or
+   * loss until then. Applies to measured spending only.
+   */
+  excludeBusiness: boolean("exclude_business").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

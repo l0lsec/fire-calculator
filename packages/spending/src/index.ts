@@ -122,6 +122,8 @@ export interface AnnualSpending {
   debtPaymentCents: number;
   /** The part of livingCents spent from business accounts (annualized; already inside livingCents). */
   businessCents: number;
+  /** The essential part of businessCents. */
+  businessEssentialCents: number;
   /** The part of incomeCents received into business accounts. */
   businessIncomeCents: number;
   /** Where income came from, largest first (annualized; business sources marked). */
@@ -129,6 +131,8 @@ export interface AnnualSpending {
   /** Living spending per account, annualized. */
   byAccount: { accountId: string; livingCents: number }[];
   byCategory: CategoryTotal[];
+  /** byCategory without business accounts (what a plan that leaves the business out counts). */
+  personalByCategory: CategoryTotal[];
   monthly: { month: string; livingCents: number }[];
   reviewQueue: { transactionId: string; flag: Flag; amountCents: number; name: string; date: string }[];
   warnings: string[];
@@ -527,10 +531,12 @@ export function deriveSpending(input: SpendingInput): AnnualSpending {
   let invest = 0;
   let debt = 0;
   let businessLiving = 0;
+  let businessEssential = 0;
   let businessIncome = 0;
   const perAccount = new Map<string, number>();
   const sources = new Map<string, number>();
   const cats = new Map<string, CategoryTotal>();
+  const personalCats = new Map<string, CategoryTotal>();
   const monthly = new Map(win.months.map((m) => [m, 0]));
   for (const c of classified) {
     const business = accounts.get(c.tx.accountId)?.business === true;
@@ -545,6 +551,7 @@ export function deriveSpending(input: SpendingInput): AnnualSpending {
     if (c.class !== "living_expense" && c.class !== "refund") continue;
     living += c.countedCents;
     if (business) businessLiving += c.countedCents;
+    if (business && c.essential) businessEssential += c.countedCents;
     perAccount.set(c.tx.accountId, (perAccount.get(c.tx.accountId) ?? 0) + c.countedCents);
     if (c.essential) essentialLiving += c.countedCents;
     monthly.set(monthOf(c.tx.date), (monthly.get(monthOf(c.tx.date)) ?? 0) + c.countedCents);
@@ -556,6 +563,11 @@ export function deriveSpending(input: SpendingInput): AnnualSpending {
     };
     ct.totalCents += c.countedCents;
     cats.set(c.category, ct);
+    if (!business) {
+      const pt = personalCats.get(c.category) ?? { ...ct, totalCents: 0 };
+      pt.totalCents += c.countedCents;
+      personalCats.set(c.category, pt);
+    }
   }
 
   const escrow = (input.mortgages ?? []).reduce((s, m) => s + m.escrowMonthlyCents * 12, 0);
@@ -577,6 +589,7 @@ export function deriveSpending(input: SpendingInput): AnnualSpending {
     investmentContributionCents: Math.round(invest * scale),
     debtPaymentCents: Math.round(debt * scale),
     businessCents: Math.round(businessLiving * scale),
+    businessEssentialCents: Math.round(businessEssential * scale),
     businessIncomeCents: Math.round(businessIncome * scale),
     incomeSources: [...sources]
       .map(([key, cents]) => ({
@@ -589,6 +602,9 @@ export function deriveSpending(input: SpendingInput): AnnualSpending {
       .map(([accountId, cents]) => ({ accountId, livingCents: Math.round(cents * scale) }))
       .sort((a, b) => b.livingCents - a.livingCents),
     byCategory: [...cats.values()]
+      .map((c) => ({ ...c, totalCents: Math.round(c.totalCents * scale) }))
+      .sort((a, b) => b.totalCents - a.totalCents),
+    personalByCategory: [...personalCats.values()]
       .map((c) => ({ ...c, totalCents: Math.round(c.totalCents * scale) }))
       .sort((a, b) => b.totalCents - a.totalCents),
     monthly: [...monthly].map(([month, livingCents]) => ({ month, livingCents })),
