@@ -23,6 +23,7 @@ import {
   saveCushionAction,
 } from "./actions";
 import { MovePlans } from "./move-plans";
+import { PayDates } from "./pay-dates";
 
 export const metadata = { title: "Safe to spend | FIRE Planner" };
 
@@ -57,7 +58,7 @@ const dollarsIn = (cents: number) => (cents / 100).toLocaleString("en-US", { max
 
 export default async function SafeToSpendPage() {
   const ctx = await requireContext();
-  const { cash, connected, scheduledBills, charges, moves, feesSavedCents, settings, banks } =
+  const { cash, connected, scheduledBills, charges, moves, feesSavedCents, settings, banks, payDates } =
     await loadInsights(ctx);
   const sp = cash.spendable;
   const names = new Map(
@@ -172,6 +173,16 @@ export default async function SafeToSpendPage() {
               </Notice>
             );
           })}
+          {payDates.plans
+            .filter((p) => p.repeats && p.changes.length)
+            .map((p) => (
+              <Notice key={`pay-${p.accountId}`} tone="warn">
+                {names.get(p.accountId)} goes below $0 every month before payday.{" "}
+                <a href="#payment-dates" className="font-medium underline" data-testid="pay-dates-link">
+                  See new payment dates that avoid it
+                </a>
+              </Notice>
+            ))}
           {!shortAccounts.length && sp.paceRunsOut ? (
             <Notice tone="warn">
               At your usual spending ({usdCents(sp.paceDailyCents)} a day) you would run out around{" "}
@@ -248,6 +259,15 @@ export default async function SafeToSpendPage() {
           </div>
         </Card>
       ) : null}
+
+      <Card id="payment-dates" title="Payment dates">
+        <PayDates
+          payDates={payDates}
+          nameOf={nameOf}
+          chargesFor={chargesFor}
+          movedAccounts={new Set(plans.map((p) => p.f.account.id))}
+        />
+      </Card>
 
       <Card title="Next 30 days">
         <CashChart data={chart} cushion={cash.cushionCents / 100} />

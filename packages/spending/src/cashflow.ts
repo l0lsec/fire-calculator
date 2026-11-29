@@ -45,7 +45,22 @@ export interface CashFlowItem {
   moveId?: string;
   /** The past transactions this item was predicted from (empty for a bill added by hand). */
   sourceIds: string[];
+  /** Set when a new payment date moved this charge: the date it would have come out. */
+  shiftedFrom?: string;
 }
+
+/** A new payment date the user set up with a biller; counted until a charge shows up on it. */
+export interface DateChange {
+  /** The forecast series it applies to (CashFlowItem.seriesKey). */
+  seriesKey: string;
+  /** The new day of the month (1 to 28). */
+  day: number;
+  /** The day it was recorded. */
+  since: string;
+}
+
+/** How long a recorded date change is counted without a charge on the new day (not for a bill you added). */
+export const DATE_CHANGE_DAYS = 62;
 
 /** A bill the user knows is coming that the history cannot show yet. */
 export interface ScheduledBill {
@@ -190,6 +205,17 @@ export interface CashForecast {
   feeIds: string[];
   /** Each recorded move: the deposit that shows it arrived, or null while it is still counted ahead. */
   moves: (RecordedMove & { seenTxId: string | null; counted: boolean })[];
+  /**
+   * Each recorded date change: the day a charge first came out on the new day
+   * (then the history carries it), whether the forecast still moves the
+   * charges itself, and the series it applies to.
+   */
+  dateChanges: (DateChange & {
+    seenOn: string | null;
+    applied: boolean;
+    accountId: string | null;
+    name: string | null;
+  })[];
 }
 
 const DAY = 86_400_000;
@@ -246,6 +272,8 @@ export function forecastCash(opts: {
   moves?: RecordedMove[];
   /** The overdraft fee the user set, or null to use the history. */
   overdraftFeeCents?: number | null;
+  /** New payment dates the user set up; each moves its charges until one comes out on the new day. */
+  dateChanges?: DateChange[];
 }): CashForecast {
   const { asOf, cushionCents } = opts;
   const horizon = opts.horizonDays ?? 30;
@@ -275,6 +303,13 @@ export function forecastCash(opts: {
     return { move: m, seenTxId: hit?.id ?? null, counted };
   });
   const accountName = new Map(opts.accounts.map((a) => [a.id, `${a.name}${a.mask ? ` ...${a.mask}` : ""}`]));
+  const changeState = (opts.dateChanges ?? []).map((ch) => ({
+    ...ch,
+    seenOn: null as string | null,
+    applied: false,
+    accountId: null as string | null,
+    name: null as string | null,
+  }));
 
   const forecasts: AccountForecast[] = [];
   for (const account of opts.accounts) {
@@ -402,6 +437,26 @@ export function forecastCash(opts: {
         moveId: m.id,
       });
     }
+    // New payment dates: once a charge has come out on the new day the history carries it;
+    // until then (for DATE_CHANGE_DAYS) each charge of the series is moved to the nearest new day.
+    for (const ch of changeState) {
+      const of = items.filter((i) => i.seriesKey === ch.seriesKey);
+      if (!of.length) continue;
+      ch.accountId = account.id;
+      ch.name = of[0]?.name ?? null;
+      const lastId = of[0]?.sourceIds[of[0].sourceIds.length - 1];
+      const last = lastId ? byId.get(lastId)?.tx.date : undefined;
+      if (last && last >= ch.since && Math.abs(dayNum(nearestDay(last, ch.day)) - dayNum(last)) <= 3) {
+        ch.seenOn = last;
+        continue;
+      }
+      // A bill you added has no history to show the new date, so its change always counts.
+      if (!ch.seriesKey.startsWith("manual:") && today > dayNum(ch.since) + DATE_CHANGE_DAYS) continue;
+      ch.applied = true;
+      const moved = shiftSeries(of, ch.day, { from: asOf, end: iso(end) });
+      for (const i of of) items.splice(items.indexOf(i), 1);
+      items.push(...moved);
+    }
     items.sort((a, b) => a.date.localeCompare(b.date) || a.deltaCents - b.deltaCents);
 
     // Usual day-to-day spending: the last 90 days of purchases and cash out, without scheduled items.
@@ -516,7 +571,65 @@ export function forecastCash(opts: {
     feesCents,
     feeIds: fees.map((c) => c.tx.id),
     moves: moves.map((m) => ({ ...m.move, seenTxId: m.seenTxId, counted: m.counted })),
+    dateChanges: changeState,
   };
+}
+
+/** The date with day `day` of its month (or the month's last day) nearest to `date`; a tie goes later. */
+export function nearestDay(date: string, day: number): string {
+  const y = +date.slice(0, 4);
+  const m = +date.slice(5, 7) - 1;
+  let best = date;
+  let gap = Number.POSITIVE_INFINITY;
+  for (const k of [-1, 0, 1]) {
+    const last = new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate();
+    const cand = new Date(Date.UTC(y, m + k, Math.min(day, last))).toISOString().slice(0, 10);
+    const g = Math.abs(dayNum(cand) - dayNum(date));
+    if (g < gap || (g === gap && cand > best)) {
+      best = cand;
+      gap = g;
+    }
+  }
+  return best;
+}
+
+/**
+ * One monthly series' charges on a new day of the month. The first charge that
+ * can move goes to the nearest such day, and every later one moves the same
+ * way (all later or all earlier, so months of different lengths never put two
+ * charges together). A charge before `from` stays where it is (too soon for
+ * the biller to change it), and so does one whose new date would be before
+ * `from`. A late charge stays due today. Moving earlier can bring the charge
+ * after the window inside it (by `end`), so that one is added.
+ */
+export function shiftSeries(
+  items: CashFlowItem[],
+  day: number,
+  o: { from: string; end: string },
+): CashFlowItem[] {
+  const first = items.find((i) => !i.late && i.date >= o.from);
+  if (!first) return items;
+  const later = nearestDay(first.date, day) > first.date;
+  const target = (date: string) => {
+    const y = +date.slice(0, 4);
+    const m = +date.slice(5, 7) - 1;
+    const cur = +date.slice(8, 10);
+    const k = later ? (day > cur ? 0 : 1) : day < cur ? 0 : -1;
+    const last = new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m + k, Math.min(day, last))).toISOString().slice(0, 10);
+  };
+  const move = (i: CashFlowItem, date: string): CashFlowItem | null => {
+    const to = target(date);
+    if (to < o.from || to === date) return null;
+    return { ...i, late: false, date: to, key: `${i.seriesKey}@${to}`, shiftedFrom: date };
+  };
+  const out = items.map((i) => (i.late || i.date < o.from ? i : (move(i, i.date) ?? i)));
+  const last = [...items].reverse().find((i) => !i.late);
+  if (!later && last) {
+    const extra = move(last, advance(last.date, "monthly", 30));
+    if (extra && extra.date <= o.end) out.push(extra);
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.deltaCents - b.deltaCents);
 }
 
 /** An overdraft or returned-item fee (not a late fee). */

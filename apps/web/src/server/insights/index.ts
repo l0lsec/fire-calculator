@@ -32,6 +32,8 @@ import {
   merchantKey,
   monthlyAverages,
   nextDue,
+  payDateHorizon,
+  planPaymentDates,
   type RecurringSeries,
 } from "@fire/spending";
 import { z } from "zod";
@@ -46,6 +48,33 @@ interface Ctx {
 }
 
 export const HIDE_PREFIX = "hide-recurring:";
+/** A new payment date the user set up: `pay-date:<day>:<series key>`, recorded on its dismissed day. */
+export const PAY_DATE_PREFIX = "pay-date:";
+/** A payment date the user said cannot change: `fixed-date:<series key>`. */
+export const FIXED_DATE_PREFIX = "fixed-date:";
+
+/** The date changes and fixed dates kept in alert state. */
+function dateState(state: { key: string; dismissedAt: Date | null }[]) {
+  const dateChanges = state
+    .filter((s) => s.dismissedAt && s.key.startsWith(PAY_DATE_PREFIX))
+    .map((s) => {
+      const rest = s.key.slice(PAY_DATE_PREFIX.length);
+      const at = rest.indexOf(":");
+      return {
+        key: s.key,
+        day: Number(rest.slice(0, at)),
+        seriesKey: rest.slice(at + 1),
+        since: (s.dismissedAt as Date).toISOString().slice(0, 10),
+      };
+    })
+    .filter((c) => c.day >= 1 && c.day <= 28 && c.seriesKey);
+  const fixed = new Set(
+    state
+      .filter((s) => s.dismissedAt && s.key.startsWith(FIXED_DATE_PREFIX))
+      .map((s) => s.key.slice(FIXED_DATE_PREFIX.length)),
+  );
+  return { dateChanges, fixed };
+}
 
 /** First day of the month after `asOf`: spending windows ending there include this month. */
 export function nextMonthStart(asOf: string): string {
@@ -109,7 +138,8 @@ export async function loadInsights(ctx: Ctx, asOf: string = todayISO()) {
   });
 
   // Safe to spend: the next 30 days of each cash account, with the low-balance level as the cushion.
-  const cash = forecastCash({
+  const { dateChanges, fixed } = dateState(state);
+  const forecastInput = {
     asOf,
     accounts: accounts.map((a) => ({
       id: a.id,
@@ -134,6 +164,16 @@ export async function loadInsights(ctx: Ctx, asOf: string = todayISO()) {
       createdOn: m.createdAt.toISOString().slice(0, 10),
     })),
     overdraftFeeCents: settings.overdraftFeeCents ?? null,
+    dateChanges,
+  };
+  const cash = forecastCash(forecastInput);
+  // Payment dates: the next three months, to see whether a shortfall comes back every month.
+  const payForecast = forecastCash({ ...forecastInput, horizonDays: payDateHorizon(asOf) });
+  const payPlans = planPaymentDates(payForecast, {
+    classified: current.classified,
+    overdraftFeeCents: settings.overdraftFeeCents ?? null,
+    fixed,
+    changed: new Set(dateChanges.map((c) => c.seriesKey)),
   });
 
   // Each move the user made: whether it arrived, and any overdraft fee that still posted on that
@@ -215,6 +255,14 @@ export async function loadInsights(ctx: Ctx, asOf: string = todayISO()) {
     },
     budgets,
     cash,
+    /** New payment dates that stop an account going below zero every month, and the ones you set up. */
+    payDates: {
+      plans: payPlans,
+      changes: payForecast.dateChanges.map((c) => ({
+        ...c,
+        key: dateChanges.find((d) => d.seriesKey === c.seriesKey && d.day === c.day)?.key ?? "",
+      })),
+    },
     /** Bills added by hand, soonest first, with the next date each is due. */
     /** Each connected account's bank and its website, for "Open your bank" next to a move. */
     banks: bankLinks(accounts, items),
@@ -435,6 +483,119 @@ export async function restoreMove(ctx: Ctx, input: Record<string, string>): Prom
   await addCashMove(ctx.db, ctx.scope, { ...parsed.data, basis });
   return { ok: true };
 }
+
+// ---------- payment dates ----------
+
+/** "1st", "2nd", "16th". */
+export function ordinal(d: number): string {
+  const teen = d % 100 >= 11 && d % 100 <= 13;
+  const end = teen ? "th" : (({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[d % 10] ?? "th");
+  return `${d}${end}`;
+}
+
+const DateForm = z.object({ seriesKey: KEY, day: z.coerce.number().int().min(1).max(28) });
+
+/**
+ * Record that the user changed a bill's payment date as suggested. The new
+ * day is checked against today's plan, and the forecast moves the bill's
+ * charges to it until the first one shows up there. Says how many fewer
+ * charges now come out below $0.
+ */
+export async function recordDateChange(
+  ctx: Ctx,
+  input: Record<string, string>,
+): Promise<ActionResult<{ message: string; undo: Record<string, string> }>> {
+  const gone = { ok: false as const, error: "That date is no longer suggested; reload the page." };
+  const parsed = DateForm.safeParse(input);
+  if (!parsed.success) return gone;
+  const { seriesKey, day } = parsed.data;
+  const before = await loadInsights(ctx);
+  const plan = before.payDates.plans.find((p) =>
+    p.changes.some((c) => c.seriesKey === seriesKey && c.toDay === day),
+  );
+  const change = plan?.changes.find((c) => c.seriesKey === seriesKey && c.toDay === day);
+  if (!plan || !change) return gone;
+  // One new date per bill: an earlier one for it stops counting.
+  const earlier = before.payDates.changes.filter((c) => c.seriesKey === seriesKey && c.key).map((c) => c.key);
+  await restoreAlerts(ctx.db, ctx.scope, earlier);
+  const key = `${PAY_DATE_PREFIX}${day}:${seriesKey}`;
+  await dismissAlerts(ctx.db, ctx.scope, [key]);
+  const after = await loadInsights(ctx);
+  const left = after.payDates.plans.find((p) => p.accountId === plan.accountId)?.before.overdrawn.length ?? 0;
+  const fewer = Math.max(0, plan.before.overdrawn.length - left);
+  const first = change.dates[0]?.to;
+  return {
+    ok: true,
+    data: {
+      message:
+        `Counted ${change.name} on the ${ordinal(day)}${first ? `, starting ${shortDay(first)}` : ""}. ` +
+        (fewer > 0
+          ? `${fewer} fewer ${fewer === 1 ? "charge comes" : "charges come"} out below $0 in the next 3 months, about ${usd(fewer * plan.fee.perItemCents)} in fees.`
+          : "The forecast now uses the new date."),
+      undo: { key },
+    },
+  };
+}
+
+const DATE_KEY = z.string().startsWith(PAY_DATE_PREFIX).max(320);
+
+/** Undo for recordDateChange, and Remove on a date change: the bank's dates are used again. */
+export async function removeDateChange(
+  ctx: Ctx,
+  key: string,
+): Promise<ActionResult<{ message: string; undo: Record<string, string> }>> {
+  if (!DATE_KEY.safeParse(key).success)
+    return { ok: false, error: "That date change is gone; reload the page." };
+  await restoreAlerts(ctx.db, ctx.scope, [key]);
+  return {
+    ok: true,
+    data: { message: "Removed the new date. The forecast uses your bank's dates again.", undo: { key } },
+  };
+}
+
+/** Undo for removeDateChange: count the new date again. */
+export async function restoreDateChange(ctx: Ctx, key: string): Promise<ActionResult> {
+  if (!DATE_KEY.safeParse(key).success) return { ok: false, error: "Could not undo that." };
+  await dismissAlerts(ctx.db, ctx.scope, [key]);
+  return { ok: true };
+}
+
+const FixForm = z.object({
+  seriesKey: KEY,
+  fixed: z.enum(["true", "false"]),
+  name: z.string().max(120).default("This bill"),
+});
+
+/** Say a bill's date cannot change (or can again); the plan is worked out again either way. Undo flips it. */
+export async function fixDate(
+  ctx: Ctx,
+  input: Record<string, string>,
+): Promise<ActionResult<{ message: string; undo: Record<string, string> }>> {
+  const parsed = FixForm.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "That bill is gone; reload the page." };
+  const { seriesKey, name } = parsed.data;
+  const fixed = parsed.data.fixed === "true";
+  const key = FIXED_DATE_PREFIX + seriesKey;
+  if (fixed) await dismissAlerts(ctx.db, ctx.scope, [key]);
+  else await restoreAlerts(ctx.db, ctx.scope, [key]);
+  return {
+    ok: true,
+    data: {
+      message: fixed
+        ? `Kept ${name} on its date. The other dates are worked out again without it.`
+        : `${name} can move again. The dates are worked out again with it.`,
+      undo: { seriesKey, name, fixed: fixed ? "false" : "true" },
+    },
+  };
+}
+
+/** "Dec 16" */
+const shortDay = (iso: string) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 
 const SettingsForm = z.object({
   largeCharge: dollars({ min: 1, max: 1_000_000 }),
