@@ -177,7 +177,7 @@ export default async function SafeToSpendPage() {
             .filter((p) => p.repeats && p.changes.length)
             .map((p) => (
               <Notice key={`pay-${p.accountId}`} tone="warn">
-                {names.get(p.accountId)} goes below $0 every month before payday.{" "}
+                {names.get(p.accountId)} has bills come out below $0 every month before payday.{" "}
                 <a href="#payment-dates" className="font-medium underline" data-testid="pay-dates-link">
                   See new payment dates that avoid it
                 </a>

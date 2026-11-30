@@ -31,7 +31,9 @@ test("a shortfall every month gets new payment dates, and a date you set up is c
   await page.getByTestId("pay-dates-link").click();
   await expect(page).toHaveURL(/#payment-dates$/);
   const plan = page.getByTestId("pay-date-plan");
-  await expect(plan).toContainText("Everyday Checking ...1111 goes below $0 in 3 of the next 3 months");
+  await expect(plan).toContainText(
+    "Everyday Checking ...1111 has bills come out below $0 in 3 of the next 3 months",
+  );
   const car = plan.getByTestId("pay-date-change").filter({ hasText: "Car loan" });
   await expect(car).toContainText(/Car loan, \$9,000\.00: from the 12th to the \d+(st|nd|rd|th)/);
   await expect(plan.getByTestId("pay-dates-fees")).toContainText(

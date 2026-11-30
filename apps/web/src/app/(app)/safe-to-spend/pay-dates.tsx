@@ -44,7 +44,7 @@ function Plan({
   primary: boolean;
   hasMove: boolean;
 }) {
-  const below = plan.before.months.filter((m) => m.low.cents < 0);
+  const below = plan.before.months.filter((m) => m.billsBelow.length > 0);
   const net = plan.monthly.inCents - plan.monthly.billsCents - plan.monthly.spendingCents;
   const fewer = Math.max(0, plan.before.overdrawn.length - plan.after.overdrawn.length);
   const left = plan.after.overdrawn;
@@ -52,10 +52,15 @@ function Plan({
 
   if (!plan.repeats) {
     const m = below[0];
+    const bill = m?.billsBelow[0];
     return (
       <p className="text-sm text-ink-2" data-testid="pay-dates-once">
-        {name} goes below $0 only from {m ? `${short(m.start)} to ${short(m.end)}` : "now"}, not in the months
-        after, so its payment dates can stay as they are.{" "}
+        {bill
+          ? `${bill.name} comes out on ${short(bill.date)} with ${name} below $0`
+          : `${name} goes below $0`}
+        {plan.paceDailyCents > 0 ? " once your usual spending from it is counted" : ""}, but only from{" "}
+        {m ? `${short(m.start)} to ${short(m.end)}` : "now"}, not in the months after, so its payment dates
+        can stay as they are.{" "}
         {hasMove ? (
           <a href="#moves" className="font-medium text-accent underline">
             The move above covers it.
@@ -71,7 +76,7 @@ function Plan({
     <div className="flex flex-col gap-4" data-testid="pay-date-plan">
       <div className="flex flex-col gap-1">
         <p className="font-medium">
-          {name} goes below $0 in {below.length} of the next {plan.before.months.length} months
+          {name} has bills come out below $0 in {below.length} of the next {plan.before.months.length} months
         </p>
         <p className="text-sm text-ink-2">
           Bills come out before the pay that covers them, so it happens again each month
@@ -267,8 +272,8 @@ export function PayDates({
         ))
       ) : (
         <p className="text-sm text-ink-2" data-testid="pay-dates-ok">
-          Your bills and pay line up: no checking account goes below $0 in the next 3 months, counting your
-          usual spending.
+          Your bills and pay line up: no bill comes out of a checking account while it is below $0 in the next
+          3 months, counting your usual spending.
         </p>
       )}
 

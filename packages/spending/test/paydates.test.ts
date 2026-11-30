@@ -236,6 +236,44 @@ describe("planPaymentDates", () => {
     expect(plan?.changes).toEqual([]);
   });
 
+  it("has nothing to say when only usual spending takes it below zero", () => {
+    // $6 and no bills or pay, like an Apple Cash balance: $10 of meals at a
+    // different place every 3 days from Aug 27. The history is older than 90
+    // days, so the pace is the last 90 (Aug 28 to Nov 25): the 30 meals from
+    // Aug 30, $300, is $3.33 a day, so the balance is under zero by Nov 27.
+    // No bill comes out below zero, so there is no date to change.
+    const meals: Classified[] = [];
+    for (let k = 0; k <= 30; k++) {
+      const date = new Date(Date.UTC(2026, 7, 27 + 3 * k)).toISOString().slice(0, 10);
+      meals.push(c(date, 1_000, `CAFE NUMBER ${k}`, "living_expense", "FOOD_AND_DRINK_RESTAURANT"));
+    }
+    const h = {
+      classified: meals,
+      accounts: [{ ...(household().accounts[0] as CashAccount), balanceCents: 600 }],
+    };
+    const cash = longForecast(h);
+    expect(cash.accounts[0]?.paceDailyCents).toBe(333);
+    expect(cash.accounts[0]?.items).toEqual([]);
+    expect(planPaymentDates(cash, { classified: h.classified, overdraftFeeCents: null })).toEqual([]);
+  });
+
+  it("does not count a charge seen only twice as a bill", () => {
+    // $6 and a $15 burger place on Sep 20 and Oct 20: the forecast expects it
+    // again on Dec 20 (Nov 20 is more than 5 days gone) and it takes the
+    // balance to -$9, but two visits are not a date a biller sets.
+    const h = {
+      classified: [
+        c("2026-09-20", 1_500, "BURGER PLACE", "living_expense", "FOOD_AND_DRINK_FAST_FOOD"),
+        c("2026-10-20", 1_500, "BURGER PLACE", "living_expense", "FOOD_AND_DRINK_FAST_FOOD"),
+      ],
+      accounts: [{ ...(household().accounts[0] as CashAccount), balanceCents: 600 }],
+    };
+    const cash = longForecast(h);
+    const first = cash.accounts[0]?.items[0];
+    expect([first?.date, first?.deltaCents, first?.confidence]).toEqual(["2026-12-20", -1_500, "likely"]);
+    expect(planPaymentDates(cash, { classified: h.classified, overdraftFeeCents: null })).toEqual([]);
+  });
+
   it("has nothing to say when the account never goes below zero", () => {
     const h = household();
     h.accounts[0] = { ...(h.accounts[0] as CashAccount), balanceCents: 300_000 };

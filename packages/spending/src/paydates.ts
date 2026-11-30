@@ -5,7 +5,11 @@
 //
 // The forecast here counts the account's usual day-to-day spending as well as
 // its bills and pay: over three months the bills alone would leave the
-// account looking better every month than it really is. A charge counts as
+// account looking better every month than it really is. A month counts only
+// when a bill, subscription, card payment or transfer comes out below zero,
+// one seen at least three times or added by hand: usual spending alone taking
+// a balance under zero (an Apple Cash balance with no bills, say), or a
+// restaurant that happens to show up twice, has no date to change. A charge counts as
 // overdrawn when the balance is below zero right after it comes out (at most
 // OVERDRAFT_FEES_PER_DAY a day, like the move plan). Only monthly charges
 // that are not pay are moved, never within LEAD_DAYS (a biller usually needs
@@ -52,6 +56,10 @@ const EVERY_MONTH = new Set(["weekly", "biweekly", "monthly"]);
 /** Kinds of charge whose date can usually be changed. */
 const MOVABLE: Set<FlowKind> = new Set(["bill", "subscription", "card-payment", "transfer"]);
 
+/** A charge with a date a biller sets: seen three times or more, or a bill you added. */
+const isBill = (i: CashFlowItem) =>
+  MOVABLE.has(i.kind) && (i.confidence === "confirmed" || i.scheduledId !== undefined);
+
 /** Days past the months the forecast runs, so a charge moved later stays in it. */
 export const PAY_DATE_TAIL_DAYS = 16;
 
@@ -84,6 +92,8 @@ export interface PayDateMonth {
   cause: string | null;
   /** Charges that come out below zero in this month. */
   overdrawn: number;
+  /** Of those, the bills, subscriptions, card payments and transfers seen at least three times or added by you: what has a date to change. */
+  billsBelow: OverdrawnItem[];
   daysBelowZero: number;
 }
 
@@ -127,7 +137,7 @@ export interface PayDatePlan {
   startCents: number;
   paceDailyCents: number;
   cushionCents: number;
-  /** Below zero in at least two of the months: a timing problem that repeats. */
+  /** A bill comes out below zero in at least two of the months: a timing problem that repeats. */
   repeats: boolean;
   before: PayDateRun;
   after: PayDateRun;
@@ -169,6 +179,7 @@ export function runPayDates(
   }
   const days: PayDateDay[] = [];
   const overdrawn: OverdrawnItem[] = [];
+  const bills: OverdrawnItem[] = [];
   let bal = startCents;
   let below = 0;
   let short = 0;
@@ -183,14 +194,16 @@ export function runPayDates(
       if (bal < 0 && !i.moveId && fees < OVERDRAFT_FEES_PER_DAY) {
         fees++;
         if ((i.shiftedFrom ?? i.date) > o.countEnd) continue;
-        overdrawn.push({
+        const item = {
           key: i.key,
           name: i.name,
           date,
           cents: -i.deltaCents,
           balanceAfterCents: bal,
           sourceIds: i.sourceIds,
-        });
+        };
+        overdrawn.push(item);
+        if (isBill(i)) bills.push(item);
       }
     }
     const lowCents = bal;
@@ -218,6 +231,7 @@ export function runPayDates(
           .filter((i) => i.deltaCents < 0)
           .sort((a, b) => a.deltaCents - b.deltaCents)[0]?.name ?? null,
       overdrawn: overdrawn.filter((i) => i.date >= start && i.date < next).length,
+      billsBelow: bills.filter((i) => i.date >= start && i.date < next),
       daysBelowZero: span.filter((d) => d.lowCents < 0).length,
     });
   }
@@ -243,10 +257,12 @@ function better(a: PayDateRun, b: PayDateRun): boolean {
 }
 
 /**
- * A plan for each personal spending account that goes below zero in the
- * forecast (made with horizonDays = payDateHorizon(asOf)). `repeats` says
- * whether it happens in two or more of the months; only then are new dates
- * looked for (a one-off is the move plan's job).
+ * A plan for each personal spending account where a bill, subscription, card
+ * payment or transfer comes out below zero in the forecast (made with
+ * horizonDays = payDateHorizon(asOf)). `repeats` says whether it happens in
+ * two or more of the months; only then are new dates looked for (a one-off is
+ * the move plan's job). Usual spending alone going under zero is left to the
+ * safe-to-spend figure: there is no date to change.
  */
 export function planPaymentDates(
   cash: CashForecast,
@@ -278,7 +294,7 @@ export function planPaymentDates(
         cushionCents: cash.cushionCents,
       });
     const before = run(f.items);
-    const monthsBelow = before.months.filter((m) => m.low.cents < 0).length;
+    const monthsBelow = before.months.filter((m) => m.billsBelow.length > 0).length;
     if (!monthsBelow) continue;
     const repeats = monthsBelow >= 2;
 
